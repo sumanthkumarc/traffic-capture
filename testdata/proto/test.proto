@@ -1,0 +1,28 @@
+// test.proto is tcap-decode's own fixture proto: a minimal gRPC service used only by
+// internal/grpcdecode's tests to exercise dynamic (runtime, no code generation)
+// protobuf decoding. It imports nothing outside proto3's built-ins, so loading it
+// never needs the well-known-protos download.
+syntax = "proto3";
+
+package test;
+
+option go_package = "github.com/sumanthkumarc/traffic-capture/testdata/proto";
+
+message Nested {
+  string id = 1;
+}
+
+message SayRequest {
+  string message = 1;
+  int32 count = 2;
+  Nested nested = 3;
+  repeated string tags = 4;
+}
+
+message SayReply {
+  string message = 1;
+}
+
+service Echo {
+  rpc Say(SayRequest) returns (SayReply);
+}

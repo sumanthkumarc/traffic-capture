@@ -1,0 +1,18 @@
+# bench binaries and local ecapture download cache -- not committed
+test/bin/
+test/.ecapture/
+
+# build output (binaries, VERSIONS, pinned-source clones) -- not committed
+dist/
+
+*.gz
+
+# recorded fixtures are committed despite the blanket *.gz rule above
+!internal/adapter/testdata/*.jsonl.gz
+!internal/adapter/testdata/gor_golden/*.gor.gz
+
+# private build config -- never commit real registry/proxy values here
+build.env
+
+*.test
+.DS_Store

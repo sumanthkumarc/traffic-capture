@@ -1,0 +1,22 @@
+// echo.proto is the ground-truth descriptor tcap-decode uses to dynamically decode
+// (via protoreflect, no generated code) the traffic captured from this bench's
+// client/server pair. Neither the server nor the client imports or generates code
+// from this file -- they encode/decode EchoMsg by hand, using the same two-field
+// length-delimited protobuf wire layout this message describes (see
+// internal/wire/wire.go's doc comment for why, and how). The file exists purely so
+// tcap-decode (and a human reading a capture) has a real .proto to decode against,
+// matching how a real gRPC service would be captured.
+syntax = "proto3";
+
+package echobench;
+
+option go_package = "github.com/sumanthkumarc/traffic-capture/test/bench/grpc";
+
+message EchoMsg {
+  string id = 1;
+  bytes payload = 2;
+}
+
+service Echo {
+  rpc Call(EchoMsg) returns (EchoMsg);
+}

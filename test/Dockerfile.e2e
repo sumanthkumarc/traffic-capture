@@ -1,0 +1,15 @@
+# e2e container for recording gotls-capture bench fixtures with stock ecapture.
+# The bench server/client binaries and the ecapture binary are bind-mounted in at run time
+# (see record-fixtures.sh); this image only supplies the OS userland ecapture and the bench
+# tools need: ca-certificates for TLS, procps for pkill/ps, jq for parsing JSON output,
+# and python3 for small glue scripts. ecapture is static-pie (libpcap linked in), so it
+# needs no libpcap package.
+FROM debian:bookworm-slim
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        ca-certificates \
+        procps \
+        jq \
+        python3 && \
+    rm -rf /var/lib/apt/lists/*
