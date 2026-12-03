@@ -1,0 +1,10 @@
+traffic-capture
+Copyright 2026 Sumanth Reddy
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The container image built by build.sh bundles a binary of ecapture
+(https://github.com/gojue/ecapture, Copyright CFC4N, Apache License 2.0), built from the
+fork at https://github.com/sumanthkumarc/ecapture. The image also bundles .proto files
+for tcap-decode from protocolbuffers/protobuf (BSD 3-Clause) and googleapis/googleapis
+(Apache License 2.0).

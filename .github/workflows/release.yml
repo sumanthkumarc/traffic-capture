@@ -1,0 +1,388 @@
+# Runs when a GitHub release whose tag starts with "v" is published (the owner creates
+# the release and its notes in the UI; a draft does not trigger this). It builds
+# dist/<arch>/ for amd64 and arm64 with build.sh (release mode, SKIP_DOCKER=1), pushes
+# one multi-arch image to ghcr.io (tagged <tag> and sha-<7-char commit>, with OCI labels
+# and manifest-list annotations for version, revision, source and the release URL), and
+# uploads the per-arch archives, their checksum file and images-<tag>.txt (each pushed
+# image reference with its digest) to that release. It then appends an "Artifacts"
+# section to the release notes, replacing the one from an earlier run. A pre-release
+# (marked so on the release, or a tag with "-", for example v0.1.0-rc1) never moves
+# :latest.
+#
+# workflow_dispatch re-runs this for the existing release of a tag (for example after a
+# failed run); the assets are replaced. A re-run moves :latest only when move_latest is
+# true, so re-running an older tag cannot move it back.
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of an existing GitHub release, for example v0.1.0
+        required: true
+        type: string
+      move_latest:
+        description: Also point :latest at this tag (never for a pre-release)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# An explicit bash shell runs every step with -eo pipefail.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      # Fail before the build if the tag is malformed, or has no GitHub release, or its
+      # release is still a draft (a manual run with a wrong tag).
+      - name: Check the tag and its release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          case "$TAG" in
+            v[0-9]*) ;;
+            *) echo "tag '$TAG' is not vX.Y.Z" >&2; exit 1 ;;
+          esac
+          case "$TAG" in
+            *[!A-Za-z0-9._-]*) echo "tag '$TAG' has characters outside A-Za-z0-9._-" >&2; exit 1 ;;
+          esac
+          if ! draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            echo "no GitHub release found for tag '$TAG': create and publish it first" >&2
+            exit 1
+          fi
+          if [ "$draft" = true ]; then
+            echo "the GitHub release for tag '$TAG' is a draft: publish it first" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      # build.sh runs ecapture -v in one linux/<arch> container to record it in VERSIONS;
+      # the runner is amd64, so arm64 needs emulation.
+      - name: Set up QEMU
+        if: matrix.arch == 'arm64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: build.sh ${{ matrix.arch }}
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: SKIP_DOCKER=1 ./build.sh "$ARCH"
+
+      # Only the files the Dockerfile and test/package-release.sh use: not the src/ and
+      # release/ caches or VERSIONS.sources. The artifact root is dist/<arch>/.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.arch }}
+          path: |
+            dist/${{ matrix.arch }}/ecapture
+            dist/${{ matrix.arch }}/tcap
+            dist/${{ matrix.arch }}/tcap-decode
+            dist/${{ matrix.arch }}/VERSIONS
+            dist/${{ matrix.arch }}/well-known/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-amd64
+          path: dist/amd64
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-arm64
+          path: dist/arm64
+
+      # Artifacts do not keep file modes (every file comes back 0644), and the Dockerfile's
+      # COPY keeps the mode it finds, so make the binaries executable again. Then write the
+      # same build-context allowlist build.sh writes (each build job wrote its own copy,
+      # for its arch only, and it is not in the artifacts); it keeps the archives below
+      # out of the image build context. Keep the file list in step with build.sh.
+      - name: Prepare dist/
+        run: |
+          for a in amd64 arm64; do
+            chmod 0755 "dist/$a/ecapture" "dist/$a/tcap" "dist/$a/tcap-decode"
+          done
+          {
+            echo '# written by release.yml: send only what the Dockerfile copies'
+            echo '*'
+            for a in amd64 arm64; do
+              for f in ecapture tcap tcap-decode VERSIONS well-known; do
+                echo "!$a/$f"
+              done
+            done
+          } >dist/.dockerignore
+          cat dist/amd64/VERSIONS dist/arm64/VERSIONS
+
+      # SOURCE_DATE_EPOCH (the tagged commit's time) fixes every archive member's mtime.
+      - name: Package release archives
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          test/package-release.sh "$TAG"
+
+      # Pre-release: the release's own flag (from the event, or from gh on a manual run),
+      # and any tag with "-" counts too. :latest moves only for a release that is not a
+      # pre-release, and only on the release event or a manual run with move_latest=true,
+      # so a manual re-run of an older tag leaves it alone. Every image is also tagged
+      # sha-<first 7 chars of the commit>.
+      - name: Image name, tags, revision and release URL
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_PRERELEASE: ${{ github.event.release.prerelease }}
+          EVENT_URL: ${{ github.event.release.html_url }}
+          MOVE_LATEST: ${{ inputs.move_latest && 'true' || 'false' }}
+        run: |
+          image=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          revision=$(git rev-parse HEAD)
+          short=$(printf '%s' "$revision" | cut -c1-7)
+          if [ "$GITHUB_EVENT_NAME" = release ]; then
+            prerelease=$EVENT_PRERELEASE
+            url=$EVENT_URL
+          else
+            info=$(gh release view "$TAG" --json isPrerelease,isDraft,url \
+              --jq '"\(.isPrerelease)\t\(.isDraft)\t\(.url)"') || {
+              echo "no GitHub release found for tag '$TAG'" >&2
+              exit 1
+            }
+            prerelease=$(printf '%s' "$info" | cut -f1)
+            if [ "$(printf '%s' "$info" | cut -f2)" = true ]; then
+              echo "the GitHub release for tag '$TAG' is a draft: publish it first" >&2
+              exit 1
+            fi
+            url=$(printf '%s' "$info" | cut -f3)
+          fi
+          case "$TAG" in
+            *-*) prerelease=true ;;
+          esac
+          latest=false
+          if [ "$prerelease" != true ]; then
+            if [ "$GITHUB_EVENT_NAME" = release ] || [ "$MOVE_LATEST" = true ]; then
+              latest=true
+            fi
+          fi
+          tags="$image:$TAG,$image:sha-$short"
+          if [ "$latest" = true ]; then
+            tags="$tags,$image:latest"
+          fi
+          {
+            echo "image=$image"
+            echo "tags=$tags"
+            echo "revision=$revision"
+            echo "short=$short"
+            echo "latest=$latest"
+            echo "url=$url"
+          } >>"$GITHUB_OUTPUT"
+          echo "prerelease: $prerelease"
+          echo "tags: $tags"
+          echo "release: $url"
+
+      # The Dockerfile's RUN apt-get runs once per platform; arm64 needs emulation.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # provenance: false keeps the result a plain two-platform manifest list. The labels
+      # go on each platform's image config; the same values go on the manifest list as
+      # annotations, so `docker buildx imagetools inspect` shows them. Index annotations
+      # need OCI media types, hence the explicit image output (push: true is merged in).
+      - name: Build and push the image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: dist
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          outputs: type=image,oci-mediatypes=true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.version=${{ env.TAG }}
+            org.opencontainers.image.revision=${{ steps.meta.outputs.revision }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.url=${{ steps.meta.outputs.url }}
+          annotations: |
+            index:org.opencontainers.image.version=${{ env.TAG }}
+            index:org.opencontainers.image.revision=${{ steps.meta.outputs.revision }}
+            index:org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            index:org.opencontainers.image.url=${{ steps.meta.outputs.url }}
+
+      # images-<tag>.txt: every pushed reference, pinned to its manifest-list digest as the
+      # registry reports it; each must equal the digest build-push-action reported.
+      - name: List the pushed images
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          case "$DIGEST" in
+            sha256:*) ;;
+            *) echo "build-push-action reported no digest" >&2; exit 1 ;;
+          esac
+          out=dist/images-$TAG.txt
+          : >"$out"
+          IFS=, read -r -a refs <<<"$TAGS"
+          for ref in "${refs[@]}"; do
+            got=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')
+            if [ "$got" != "$DIGEST" ]; then
+              echo "$ref has digest $got, expected $DIGEST" >&2
+              exit 1
+            fi
+            echo "$ref@$got" >>"$out"
+          done
+          cat "$out"
+
+      # The release always exists (the owner published it, which started this run). Upload
+      # the assets to it and replace any with the same name, so a re-run is safe.
+      - name: Upload assets to the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=(
+            "dist/traffic-capture-$TAG-linux-amd64.tar.gz"
+            "dist/traffic-capture-$TAG-linux-arm64.tar.gz"
+            "dist/checksum-$TAG.txt"
+            "dist/images-$TAG.txt"
+          )
+          for f in "${assets[@]}"; do
+            [ -s "$f" ] || { echo "missing $f" >&2; exit 1; }
+          done
+          if ! gh release view "$TAG" >/dev/null; then
+            echo "no GitHub release found for tag '$TAG': create and publish it first" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "${assets[@]}" --clobber
+
+      # Add an "Artifacts" section to the owner's release notes, between two HTML comment
+      # markers. On a re-run, exactly the lines from the start marker to the end marker
+      # are replaced, in place. A body from before the markers existed that has the
+      # heading but no markers: the heading up to the next "## " heading (or the end) is
+      # replaced. Otherwise the section is appended. Owner text outside the replaced lines
+      # is kept as it is (CRLF line ends from the web editor become LF, and blank lines at
+      # the very end of the body are dropped).
+      - name: Add the artifacts section to the release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          SHORT: ${{ steps.meta.outputs.short }}
+          LATEST: ${{ steps.meta.outputs.latest }}
+          REVISION: ${{ steps.meta.outputs.revision }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          start='<!-- tcap-release-artifacts:start -->'
+          end='<!-- tcap-release-artifacts:end -->'
+          heading='## Artifacts (added by the release workflow)'
+          slot='@@TCAP_RELEASE_ARTIFACTS@@'
+          also=":sha-$SHORT"
+          if [ "$LATEST" = true ]; then
+            also="$also, :latest"
+          fi
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          section=$RUNNER_TEMP/release-artifacts.md
+          {
+            echo "$start"
+            echo "$heading"
+            echo "Image: $IMAGE:$TAG (also $also) — digest $DIGEST"
+            echo "Archives: traffic-capture-$TAG-linux-amd64.tar.gz, traffic-capture-$TAG-linux-arm64.tar.gz, checksum-$TAG.txt, images-$TAG.txt"
+            echo "Built from $REVISION by run $run_url"
+            echo "$end"
+          } >"$section"
+          # The body with the old section (if any) replaced by the $slot line.
+          gh release view "$TAG" --json body --jq .body | awk -v S="$start" -v E="$end" -v H="$heading" -v P="$slot" '
+            { sub(/\r$/, ""); line[NR] = $0 }
+            END {
+              # Trailing blank lines are not content (gh adds a newline to the body).
+              n = NR
+              while (n > 0 && line[n] ~ /^[[:space:]]*$/) n--
+              s = 0; e = 0
+              for (i = 1; i <= n; i++) {
+                if (!s && line[i] == S) s = i
+                else if (s && line[i] == E) { e = i; break }
+              }
+              if (!s || !e) {
+                s = 0; e = 0
+                for (i = 1; i <= n; i++) if (line[i] == H) { s = i; break }
+                if (s) {
+                  e = n
+                  for (i = s + 1; i <= n; i++) if (line[i] ~ /^## /) { e = i - 1; break }
+                  while (e > s && line[e] ~ /^[[:space:]]*$/) e--
+                }
+              }
+              if (s) {
+                for (i = 1; i < s; i++) print line[i]
+                print P
+                for (i = e + 1; i <= n; i++) print line[i]
+              } else {
+                for (i = 1; i <= n; i++) print line[i]
+                if (n > 0) print ""
+                print P
+              }
+            }' >"$RUNNER_TEMP/release-body.md"
+          notes=$RUNNER_TEMP/release-notes.md
+          while IFS= read -r l || [ -n "$l" ]; do
+            if [ "$l" = "$slot" ]; then
+              cat "$section"
+            else
+              printf '%s\n' "$l"
+            fi
+          done <"$RUNNER_TEMP/release-body.md" >"$notes"
+          cat "$notes"
+          gh release edit "$TAG" --notes-file "$notes"
