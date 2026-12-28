@@ -230,7 +230,7 @@ func dechunk(buf []byte) (body []byte, consumed int, status h1Status) {
 			}
 		}
 
-		if uint64(len(body))+size > maxH1Body {
+		if size > maxH1Body || uint64(len(body))+size > maxH1Body {
 			return nil, 0, h1Malformed
 		}
 		if len(buf) < pos+int(size)+2 {
