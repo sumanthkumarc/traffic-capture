@@ -128,15 +128,6 @@ func headersFrameBytes(t *testing.T, sid uint32, block []byte, endStream, endHea
 	return buf.Bytes()
 }
 
-func continuationFrameBytes(t *testing.T, sid uint32, block []byte, endHeaders bool) []byte {
-	t.Helper()
-	buf, fr := framerBuf()
-	if err := fr.WriteContinuation(sid, endHeaders, block); err != nil {
-		t.Fatalf("WriteContinuation: %v", err)
-	}
-	return buf.Bytes()
-}
-
 func dataFrameBytes(t *testing.T, sid uint32, data []byte, endStream bool) []byte {
 	t.Helper()
 	buf, fr := framerBuf()

@@ -120,7 +120,7 @@ func statsOf(t *testing.T, cfg Config, jsonl []byte) Stats {
 // module reports it).
 func h1LastRequest(path string) []byte {
 	body := `{"q":"` + string(bytes.Repeat([]byte("x"), 6000)) + `"}`
-	return []byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: bench.local:9443\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", path, len(body), body))
+	return fmt.Appendf(nil, "POST %s HTTP/1.1\r\nHost: bench.local:9443\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", path, len(body), body)
 }
 
 // A non-final segment shorter than ecaptureMaxChunk (an iovec boundary) does not end

@@ -81,7 +81,7 @@ func TestRequireTSRejectsEventsWithoutLastPrev(t *testing.T) {
 	for name, line := range map[string][]byte{
 		"TS only":           oneChunk(t, "conn-1", 100, raw),
 		"TS and Last":       eventLine(t, "conn-1", 0, "write", tsLastPreamble(100, true, raw)),
-		"TS, Last and Prev": eventLine(t, "conn-1", 0, "write", []byte(fmt.Sprintf("PID:1, TID:7, Comm:c, FD:3, Tuple:[…], Type:WRITE, Last:1, Prev:0, TS:100, Len:%d\nData:\n%s", len(raw), raw))),
+		"TS, Last and Prev": eventLine(t, "conn-1", 0, "write", fmt.Appendf(nil, "PID:1, TID:7, Comm:c, FD:3, Tuple:[…], Type:WRITE, Last:1, Prev:0, TS:100, Len:%d\nData:\n%s", len(raw), raw)),
 	} {
 		a, _ := newTestAdapterOut(Config{RequireTS: true})
 		err := a.Run(bytes.NewReader(append(line, '\n')))

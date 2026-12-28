@@ -98,7 +98,7 @@ func protoLike(r *rand.Rand, n int, depth int) []byte {
 		field := uint64(1 + r.Intn(15))
 		switch r.Intn(5) {
 		case 0, 1: // varint
-			b = putVarint(b, field<<3|0)
+			b = putVarint(b, field<<3)
 			b = putVarint(b, uint64(r.Intn(300)))
 		case 2: // fixed64, mostly zero
 			b = putVarint(b, field<<3|1)
