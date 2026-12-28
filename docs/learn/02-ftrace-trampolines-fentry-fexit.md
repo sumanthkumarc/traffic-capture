@@ -186,13 +186,13 @@ active, read `hooks=` on tcap's stats line (`hooks=fexit` or `hooks=kprobe`), or
 threads blocked in `read(2)` gave 24 of 200 events on the kprobe route and 200 of 200 on
 the fexit route (`test/grpc-e2e.sh blocked-readers`).
 
-## What we verified on our staging cluster
+## What we verified on a test cluster
 
 These checks ran on 2026-12-02:
 
 - Every node runs Amazon Linux 2023 with kernel 6.12, on both amd64 and arm64.
 - 6.12 is above both trampoline floors (x86-64 5.5, arm64 6.0).
-- The staging node we checked is amd64 with 16 CPUs. So today's default kretprobe pool there is max(10, 2 × 16) = 32.
+- The node we checked is amd64 with 16 CPUs. So today's default kretprobe pool there is max(10, 2 × 16) = 32.
 - `/sys/kernel/btf/vmlinux` is present (about 4.9 MB).
 - `bpftool feature probe` reports these program types as available: `kprobe`, `tracepoint`, `tracing` and `lsm`. `tracing` is the type for fentry and fexit.
 - `tcp_sendmsg` and `tcp_recvmsg` are both in `available_filter_functions` (50,395 entries in total).
@@ -213,7 +213,7 @@ Run these steps on each node type (each kernel and architecture) in the cluster.
 8. Check that tracefs is mounted: `ls /sys/kernel/tracing/available_filter_functions`.
 9. If the file is missing, mount tracefs: `mount -t tracefs nodev /sys/kernel/tracing`.
 10. Check both functions: `grep -E '^tcp_(sendmsg|recvmsg)$' /sys/kernel/tracing/available_filter_functions`. You must see two lines.
-11. Optionally, check the kernel config: `grep DYNAMIC_FTRACE_WITH_DIRECT_CALLS /boot/config-$(uname -r)`. This file is not on every distribution, and we did not run this step on the staging node.
+11. Optionally, check the kernel config: `grep DYNAMIC_FTRACE_WITH_DIRECT_CALLS /boot/config-$(uname -r)`. This file is not on every distribution, and we did not run this step on that node.
 12. Write down the results for each node type.
 
 Steps 7 and 10 show that the kernel can load a tracing program and that the functions can be hooked.

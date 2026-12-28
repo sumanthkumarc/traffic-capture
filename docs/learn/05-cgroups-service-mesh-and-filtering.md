@@ -116,7 +116,7 @@ Envoy handles mTLS, retries and routing, so the app does not have to.
 
 Before the app starts, an init container called `istio-init` sets **NAT** rules in the pod's network namespace.
 NAT (network address translation) rewrites the addresses in packets.
-On one meshed application pod in our staging cluster, `istio-init` runs:
+On one meshed application pod in a test cluster, `istio-init` runs:
 
 ```
 istio-iptables -p 15001 -z 15006 -u 1337 -m REDIRECT -i '*' -b '*' --native-nftables

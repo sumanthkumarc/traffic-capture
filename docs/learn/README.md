@@ -18,7 +18,8 @@ Read them in order the first time. Use the glossary afterwards for quick lookups
 
 ## How these pages relate to the rest of the repo
 
-- The [README](../../README.md) is the reference: flags, the stats line, exit codes, build and replay.
+- The [README](../../README.md) is the quick-start guide; [docs/reference/](../reference/)
+  is the full reference: flags, the stats line, exit codes, build and replay.
 - [docs/issues/0002](../issues/0002-plaintext-socket-probe.md) is the design argument for the plaintext socket probe.
 - [docs/issues/0004](../issues/0004-tcp-module-follow-ups.md) tracks the open kernel-side follow-ups, including the kretprobe slot limit that page 2 explains.
 
