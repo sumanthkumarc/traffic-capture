@@ -288,7 +288,7 @@ func TestSkippedStreamIDsCountedOnce(t *testing.T) {
 
 // h1Req renders one HTTP/1.1 request with a Content-Length body.
 func h1Req(path string, body []byte) []byte {
-	return []byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: bench.local:9443\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", path, len(body), body))
+	return fmt.Appendf(nil, "POST %s HTTP/1.1\r\nHost: bench.local:9443\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", path, len(body), body)
 }
 
 // TestH1LateWriteNeverEmittedCorrupt: an HTTP/1.1 request whose header write is
