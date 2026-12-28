@@ -38,7 +38,7 @@ is why the e2e runs never hit it. **Suggested fix**, in order of preference:
    (`fentry`) and carried to `fexit` in a map keyed by pid_tgid, as the kprobe pair does
    today. A blocked thread then holds only its own map entry, not a shared slot. The BTF
    fexit needs is already required. Keep the kprobe pair as the fallback for kernels
-   without trampolines. Verified 2026-12-02 on a staging node (Amazon Linux 2023, kernel 6.12,
+   without trampolines. Verified 2026-12-02 on a test node (Amazon Linux 2023, kernel 6.12,
    amd64): `bpftool feature probe` reports the `tracing` program type available and both
    functions are in `available_filter_functions`; a real fexit attach is still the final proof.
 2. Not needed unless the kprobe fallback turns out to be common on the fleet's kernels.
@@ -86,7 +86,7 @@ message that names the limit.
 e2e run). The pre-6.4 `iov_iter` CO-RE flavours are compile-verified only, and so is the
 six-parameter `tcp_recvmsg` (< 5.19).
 
-**amd64 status.** The amd64 `tcp_kern_core.o` was first loaded on a staging node on
+**amd64 status.** The amd64 `tcp_kern_core.o` was first loaded on a test node on
 2026-12-02 (kernel 6.12 x86_64, image tag 20261202-v1) and the verifier rejected
 `tcp_recvmsg_entry`: `dereference of modified ctx ptr R1 off=88 disallowed`. Cause:
 `recv_flags_arg5 ? PT_REGS_PARM5(ctx) : PT_REGS_PARM4(ctx)` compiled to a select on the
@@ -98,7 +98,7 @@ its header) from image tag 20261202-v2. The fix was verified locally: the disass
 now shows two constant-offset ctx loads on both arches, and both objects load on the
 7.2 kernel with no modified-ctx state in the verifier log. The amd64 object has
 **not yet been run end to end on an amd64 kernel**: that still needs the owner's
-re-run on the staging cluster.
+re-run on a test cluster.
 
 **Suggested fix.** Before production use, run the h2c and h2c-out e2e modes on the
 target node's kernel and arch (at least one amd64 kernel, and one older than 6.4 if the
